@@ -267,7 +267,9 @@ export const Scene = ({
       
       const basePositions: Record<string, [number, number, number]> = {
         mountain:  snap(-18, -14, -2.5),  // 雪山左移后撤
-        pond:      snap(16, 10, -0.6),    // 湖泊大幅右移
+        // 恢复巨大陨石坑后，湖底极限深度达 -8.4，这里我们在坑底上方抬升 6.2 米，
+        // 使得水平面刚好在陨石坑中上部，形成宽广且深邃的“满水湖泊”
+        pond:      snap(16, 10, 6.2),     
         house:     snap(-4, 0, 1.2),      // 别墅左移，紧靠森林
         xbot:      snap(-1, 4, 0),
         campfire:  snap(2, 6, 0.075),

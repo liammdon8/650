@@ -15,6 +15,7 @@ function makeLeafGeo(
   hiHex: string
 ) {
   const geo = baseGeo.toNonIndexed();
+  baseGeo.dispose(); // Free memory of intermediate geometry
   const pos = geo.attributes.position;
   const colors: number[] = [];
   const color = new THREE.Color();
@@ -53,20 +54,23 @@ function getGeo(type: string, season: string): THREE.BufferGeometry | null {
 
   switch (type) {
     case 'broadleaf_lo': {
-      const lo = season === 'spring' ? '#FFA6C9' : season === 'summer' ? '#5A9452' : season === 'autumn' ? '#D97A2F' : null;
-      const hi = season === 'spring' ? '#FFF0F5' : season === 'summer' ? '#8BD66E' : season === 'autumn' ? '#E66C36' : null;
+      // 降低春季粉色的饱和度，改为莫兰迪灰粉色
+      const lo = season === 'spring' ? '#D89EAD' : season === 'summer' ? '#5A9452' : season === 'autumn' ? '#D97A2F' : null;
+      const hi = season === 'spring' ? '#E8C1CC' : season === 'summer' ? '#8BD66E' : season === 'autumn' ? '#E66C36' : null;
       if (lo && hi) geo = makeLeafGeo(new THREE.IcosahedronGeometry(0.85, 3), 0.9, 0.28, lo, hi);
       break;
     }
     case 'broadleaf_hi': {
-      const lo = season === 'spring' ? '#F78FB3' : season === 'summer' ? '#4A8040' : season === 'autumn' ? '#C86820' : null;
-      const hi = season === 'spring' ? '#FFD1DC' : season === 'summer' ? '#72C058' : season === 'autumn' ? '#F2934F' : null;
+      // 降低春季粉色的饱和度，改为莫兰迪灰粉色
+      const lo = season === 'spring' ? '#C48293' : season === 'summer' ? '#4A8040' : season === 'autumn' ? '#C86820' : null;
+      const hi = season === 'spring' ? '#DFB1BD' : season === 'summer' ? '#72C058' : season === 'autumn' ? '#F2934F' : null;
       if (lo && hi) geo = makeLeafGeo(new THREE.IcosahedronGeometry(0.65, 3), 0.9, 0.28, lo, hi);
       break;
     }
     case 'pine_layer': {
-      const lo = season === 'winter' ? '#E2E8F0' : season === 'spring' ? '#3A5F40' : season === 'summer' ? '#2D4C33' : '#5C5433';
-      const hi = season === 'winter' ? '#FFFFFF' : season === 'spring' ? '#5C8A62' : season === 'summer' ? '#4A7A50' : '#8C7A40';
+      // 降低饱和度，深绿色松树契合极简高级感
+      const lo = season === 'winter' ? '#D2D8E0' : season === 'spring' ? '#2F4F2F' : season === 'summer' ? '#1B3320' : '#4A4228';
+      const hi = season === 'winter' ? '#F0F4F8' : season === 'spring' ? '#4C704C' : season === 'summer' ? '#2E5035' : '#736333';
       // Low poly cone: 6 radial segments gives a nice hexagonal shape
       geo = makeLeafGeo(new THREE.ConeGeometry(1.0, 1.6, 6, 2), 1.2, 0.15, lo, hi);
       break;
@@ -78,8 +82,9 @@ function getGeo(type: string, season: string): THREE.BufferGeometry | null {
       break;
     }
     case 'shrub_main': {
-      const lo = season === 'spring' ? '#B9E97A' : season === 'summer' ? '#5A9452' : season === 'autumn' ? '#D97A2F' : null;
-      const hi = season === 'spring' ? '#D4F0A0' : season === 'summer' ? '#8BD66E' : season === 'autumn' ? '#E66C36' : null;
+      // 调整为偏灰褐/暗绿色调，融入极简氛围
+      const lo = season === 'spring' ? '#8A9A5B' : season === 'summer' ? '#4A5D23' : season === 'autumn' ? '#A0522D' : null;
+      const hi = season === 'spring' ? '#A9BA73' : season === 'summer' ? '#6B8E23' : season === 'autumn' ? '#CD853F' : null;
       if (lo && hi) geo = makeLeafGeo(new THREE.IcosahedronGeometry(0.58, 2), 1.3, 0.22, lo, hi);
       break;
     }
@@ -207,11 +212,11 @@ export const Flora = ({ type, position, scale = 1, season }: { type: FloraSpecie
                 <>
                   <mesh position={[-0.5, 0.4, 0.2]}>
                     <icosahedronGeometry args={[0.15, 0]} />
-                    <meshStandardMaterial color="#F4B3C1" flatShading />
+                    <meshStandardMaterial color="#D8A7B1" flatShading />
                   </mesh>
                   <mesh position={[0.5, 0.3, -0.2]}>
                     <icosahedronGeometry args={[0.15, 0]} />
-                    <meshStandardMaterial color="#D4BEE2" flatShading />
+                    <meshStandardMaterial color="#BCA8C9" flatShading />
                   </mesh>
                 </>
               )}
@@ -240,51 +245,39 @@ export const Flora = ({ type, position, scale = 1, season }: { type: FloraSpecie
 // 解耦植被实例和渲染逻辑，完全消灭魔法数字硬编码
 // ==========================================
 export const VEGETATION_CONFIG: { id: string, type: FloraSpecies, posKey: string, fb: [number, number, number], scale: number }[] = [
-  // --- 雪山底部裙边缓冲带 (Mountain Skirt) ---
-  // 错落有致的针叶林，打破单调的垂直感
-  { id: 'p25', type: 'pine', posKey: 'p25', fb: [-16, 0, -10], scale: 2.2 },
-  { id: 'p26', type: 'pine', posKey: 'p26', fb: [-18, 0, -12], scale: 1.8 },
-  { id: 'p27', type: 'pine', posKey: 'p27', fb: [-13, 0, -14], scale: 2.5 },
-  // 草地与山体交接处的灌木过渡 (秋天会变成一簇簇金黄)
-  { id: 's5', type: 'shrub', posKey: 's5', fb: [-14, 0, -11], scale: 1.6 },
-  { id: 's6', type: 'shrub', posKey: 's6', fb: [-17, 0, -15], scale: 1.3 },
-  { id: 's7', type: 'shrub', posKey: 's7', fb: [-12, 0, -12], scale: 1.8 },
+  // --- 完美还原：雪山底部的高低错落乔木与衔接灌木群 ---
+  // 山前与左侧的拥簇树林
+  { id: 'p_base1', type: 'pine', posKey: 'p_base1', fb: [-13, 0, -5], scale: 3.5 },
+  { id: 'p_base2', type: 'pine', posKey: 'p_base2', fb: [-10, 0, -8], scale: 4.8 }, // 巨大主树
+  { id: 'p_base3', type: 'pine', posKey: 'p_base3', fb: [-8, 0, -10], scale: 3.2 },
+  { id: 'p_base4', type: 'pine', posKey: 'p_base4', fb: [-16, 0, -3], scale: 2.8 },
+  { id: 'p_base5', type: 'pine', posKey: 'p_base5', fb: [-12, 0, -12], scale: 4.2 },
 
-  // 别墅左后方密集针叶林 (Dark Forest Wall)
-  { id: 'p1', type: 'pine', posKey: 'p1', fb: [-16, 0, -12], scale: 4.5 },
-  { id: 'p2', type: 'pine', posKey: 'p2', fb: [-14, 0, -14], scale: 3.8 },
-  { id: 'p3', type: 'pine', posKey: 'p3', fb: [-18, 0, -10], scale: 4.2 },
-  { id: 'p4', type: 'pine', posKey: 'p4', fb: [-12, 0, -15], scale: 3.9 },
-  { id: 'p5', type: 'pine', posKey: 'p5', fb: [-15, 0, -8], scale: 3.6 },
-  { id: 'p6', type: 'pine', posKey: 'p6', fb: [-10, 0, -12], scale: 3.7 },
-  { id: 'p7', type: 'pine', posKey: 'p7', fb: [-13, 0, -10], scale: 4.1 },
-  { id: 'p8', type: 'pine', posKey: 'p8', fb: [-17, 0, -6], scale: 3.9 },
-  { id: 'p9', type: 'pine', posKey: 'p9', fb: [-11, 0, -8], scale: 3.4 },
-  { id: 'p10', type: 'pine', posKey: 'p10', fb: [-8, 0, -14], scale: 3.7 },
-  { id: 'p11', type: 'pine', posKey: 'p11', fb: [-6, 0, -16], scale: 3.2 },
-  { id: 'p12', type: 'pine', posKey: 'p12', fb: [-14, 0, -4], scale: 3.5 },
-  { id: 'p13', type: 'pine', posKey: 'p13', fb: [-10, 0, -5], scale: 3.8 },
-  { id: 'p14', type: 'pine', posKey: 'p14', fb: [-7, 0, -10], scale: 3.4 },
-  { id: 'p15', type: 'pine', posKey: 'p15', fb: [-4, 0, -12], scale: 3.6 },
-  
-  // 别墅侧边与前方延展
-  { id: 'p16', type: 'pine', posKey: 'p16', fb: [-8, 0, -2], scale: 3.1 },
-  { id: 'p17', type: 'pine', posKey: 'p17', fb: [-5, 0, -4], scale: 3.4 },
-  { id: 'p18', type: 'pine', posKey: 'p18', fb: [-2, 0, -8], scale: 3.2 },
-  { id: 'p19', type: 'pine', posKey: 'p19', fb: [0, 0, -12], scale: 3.8 },
-  { id: 'p20', type: 'pine', posKey: 'p20', fb: [2, 0, -15], scale: 3.5 },
-  { id: 'p21', type: 'pine', posKey: 'p21', fb: [-9, 0, 2], scale: 3.0 },
-  { id: 'p22', type: 'pine', posKey: 'p22', fb: [-12, 0, 4], scale: 3.3 },
-  { id: 'p23', type: 'pine', posKey: 'p23', fb: [-7, 0, 6], scale: 3.5 },
+  // 山体右侧的延伸森林 (在房子后方包裹)
+  { id: 'p_base6', type: 'pine', posKey: 'p_base6', fb: [-5, 0, -14], scale: 3.8 },
+  { id: 'p_base7', type: 'pine', posKey: 'p_base7', fb: [-1, 0, -12], scale: 2.9 },
+  { id: 'p_base8', type: 'pine', posKey: 'p_base8', fb: [-8, 0, -15], scale: 4.0 },
 
-  // 右侧湖畔平原稀疏点缀
-  { id: 'b1', type: 'birch', posKey: 'b1', fb: [6, 0, 10], scale: 2.5 },
-  { id: 'b2', type: 'birch', posKey: 'b2', fb: [12, 0, 6], scale: 2.2 },
-  { id: 'p24', type: 'pine', posKey: 'p24', fb: [16, 0, 2], scale: 2.8 },
+  // 底部过渡用的高低灌木 (错落分布在树林脚下和山体缝隙)
+  { id: 's_base1', type: 'shrub', posKey: 's_base1', fb: [-14, 0, -2], scale: 2.0 },
+  { id: 's_base2', type: 'shrub', posKey: 's_base2', fb: [-11, 0, -5], scale: 1.5 },
+  { id: 's_base3', type: 'shrub', posKey: 's_base3', fb: [-7, 0, -8], scale: 1.8 },
+  { id: 's_base4', type: 'shrub', posKey: 's_base4', fb: [-9, 0, -13], scale: 2.2 },
+  { id: 's_base5', type: 'shrub', posKey: 's_base5', fb: [-3, 0, -11], scale: 1.6 },
+
+  // --- 其他区域的植被 ---
+  // 房子周围
+  { id: 'p1', type: 'pine', posKey: 'p1', fb: [-1, 0, -2], scale: 3.5 },
+  { id: 's1', type: 'shrub', posKey: 's1', fb: [1, 0, -1], scale: 1.5 },
+
+  // 右侧湖畔平原稀疏点缀 (阔叶与白桦)
+  { id: 'b1', type: 'broadleaf', posKey: 'b1', fb: [8, 0, 5], scale: 2.5 },
+  { id: 'b2', type: 'birch', posKey: 'b2', fb: [13, 0, -2], scale: 2.2 },
+  { id: 'b3', type: 'broadleaf', posKey: 'b3', fb: [5, 0, 12], scale: 1.8 },
+  { id: 'p_lake', type: 'pine', posKey: 'p_lake', fb: [14, 0, 14], scale: 2.8 },
   
-  // 点缀灌木
-  { id: 's1', type: 'shrub', posKey: 's1', fb: [4, 0, 8], scale: 1.5 },
-  { id: 's2', type: 'shrub', posKey: 's2', fb: [8, 0, 12], scale: 1.8 },
-  { id: 's3', type: 'shrub', posKey: 's3', fb: [-2, 0, 10], scale: 1.4 },
-  { id: 's4', type: 'shrub', posKey: 's4', fb: [-5, 0, 14], scale: 1.6 },
+  // 零星点缀灌木
+  { id: 's_lake1', type: 'shrub', posKey: 's_lake1', fb: [10, 0, 8], scale: 1.5 },
+  { id: 's_lake2', type: 'shrub', posKey: 's_lake2', fb: [15, 0, -4], scale: 1.8 },
+  { id: 's_front', type: 'shrub', posKey: 's_front', fb: [2, 0, 10], scale: 1.4 },
 ];

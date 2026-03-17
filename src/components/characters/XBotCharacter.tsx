@@ -3,30 +3,27 @@ import { useGLTF, useAnimations } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import { SkeletonUtils } from 'three-stdlib';
 import * as THREE from 'three';
-import { getGroundY, calculateSteering } from '../../utils/physics';
+import { getGroundY } from '../../utils/physics';
+import { CharacterController } from '../../utils/CharacterController';
 
 const XBOT_URL = 'https://threejs.org/examples/models/gltf/Xbot.glb';
 
 // Campfire position — must match Scene.tsx
-const FIRE_POS = new THREE.Vector3(15, 0.075, 12);
+const FIRE_POS = new THREE.Vector3(2, 0.075, 6);
 // Sitting spot: slightly offset from fire, facing it
-const SIT_POS  = new THREE.Vector3(13.2, -0.75, 13.5);
+const SIT_POS  = new THREE.Vector3(0.2, -0.75, 7.5);
 
 // 彻底清洗后的安全巡逻路点，确保没有任何点陷入了障碍物禁区（特别是房屋）
 const PATROL_PTS = [
   new THREE.Vector3( 2,  0,   4),  // 房子前方安全区
   new THREE.Vector3( 9,  0,  -1),  // 房屋右后方
   new THREE.Vector3(11,  0,   4),  // 岛屿右侧空地
-  new THREE.Vector3(13,  0,  10),  // 右前台地
+  new THREE.Vector3( 8,  0,  10),  // 右前台地，避开池塘(16, 10)
   new THREE.Vector3( 5,  0,  13),  // 中前
-  new THREE.Vector3(-1,  0,  10),  // 左前，避开湖泊(-6, 8)
+  new THREE.Vector3(-1,  0,  10),  // 左前，避开房子(-4, 0)
 ];
 
 type BotState = 'patrol' | 'sit';
-
-// ── 性能优化：在渲染循环外预分配向量以防止 GC 抖动 (Zero-Allocation)
-const _moveDir = new THREE.Vector3();
-const _faceDir = new THREE.Vector3();
 
 const XBotLoader = ({ position, scale, timeOfDay, islandMesh, currentPosRef }: {
   position: [number, number, number];
@@ -41,11 +38,16 @@ const XBotLoader = ({ position, scale, timeOfDay, islandMesh, currentPosRef }: {
   const { actions } = useAnimations(animations, groupRef);
 
   const botState      = useRef<BotState>('patrol');
-  const currentPos    = useRef(new THREE.Vector3(...position));
   const targetIdx     = useRef(0);
   const prevState     = useRef<BotState | null>(null);
+  const animState     = useRef<string | null>(null);
   const scaleVec      = useRef(new THREE.Vector3(scale, scale, scale));
-  const stuckTimer    = useRef(0);
+  
+  // Initialize unified physics controller
+  const controller = useRef<CharacterController | null>(null);
+  if (!controller.current) {
+    controller.current = new CharacterController(new THREE.Vector3(...position));
+  }
 
   useEffect(() => {
     clone.traverse((child) => {
@@ -85,95 +87,88 @@ const XBotLoader = ({ position, scale, timeOfDay, islandMesh, currentPosRef }: {
   useFrame((_, delta) => {
     if (!groupRef.current) return;
 
+    // Limit delta to avoid huge physics steps
+    const dt = Math.min(delta, 0.1);
     const groundMesh = islandMesh?.current ?? null;
 
     const isNight = timeOfDay >= 19 || timeOfDay < 6;
     const nextState: BotState = isNight ? 'sit' : 'patrol';
 
-    // ── 1. 状态机与动画派发 ──
+    // ── 1. 状态机与动画意图 ──
     if (nextState !== prevState.current) {
       botState.current = nextState;
       prevState.current = nextState;
-      // 启用步行取代奔跑
-      playAnim(nextState === 'sit' ? 'idle' : 'walk');
+      // When sitting, we instantly play idle. For patrol, we'll let physics decide.
+      if (nextState === 'sit') {
+        playAnim('idle');
+      }
     }
 
     // ── 2. 休息逻辑 ──
     if (botState.current === 'sit') {
       const ground = getGroundY(SIT_POS.x, SIT_POS.z, groundMesh);
       const sitTarget = new THREE.Vector3(SIT_POS.x, ground.y - 0.75, SIT_POS.z);
-      currentPos.current.lerp(sitTarget, delta * 2.0);
-      groupRef.current.position.copy(currentPos.current);
-      if (currentPosRef) currentPosRef.current.copy(currentPos.current);
+      
+      controller.current.position.lerp(sitTarget, dt * 2.0);
+      groupRef.current.position.copy(controller.current.position);
+      if (currentPosRef) currentPosRef.current.copy(controller.current.position);
 
-      scaleVec.current.y = THREE.MathUtils.lerp(scaleVec.current.y, scale * 0.7, delta * 2.0);
+      scaleVec.current.y = THREE.MathUtils.lerp(scaleVec.current.y, scale * 0.7, dt * 2.0);
       scaleVec.current.x = scale;
       scaleVec.current.z = scale;
       groupRef.current.scale.copy(scaleVec.current);
 
-      _faceDir.subVectors(FIRE_POS, currentPos.current);
-      if (_faceDir.lengthSq() > 0.01) {
-        groupRef.current.rotation.y = Math.atan2(_faceDir.x, _faceDir.z);
-      }
+      groupRef.current.rotation.y = controller.current.getRotation(
+        groupRef.current.rotation.y, 
+        dt, 
+        FIRE_POS
+      );
       return;
     }
 
     // ── 3. 巡逻逻辑与势场避障 ──
-    scaleVec.current.lerp(new THREE.Vector3(scale, scale, scale), delta * 2.0);
+    scaleVec.current.lerp(new THREE.Vector3(scale, scale, scale), dt * 2.0);
     groupRef.current.scale.copy(scaleVec.current);
 
     const target = PATROL_PTS[targetIdx.current];
-    const dist = currentPos.current.distanceTo(target);
+    const walkSpeed = 0.5; // XBot 步行目标速度
+    
+    // DECOUPLED ARCHITECTURE: Calculate physics and actual outcomes
+    // XBot uses snapToGround = true for absolute constraint, but let's try smooth (false) 
+    // to match Fox, unless snap is strictly needed to avoid void abyss.
+    const nav = controller.current.update(
+      dt,
+      target,
+      walkSpeed,
+      0.4, // stop distance
+      groundMesh,
+      true // snapToGround
+    );
 
-    if (dist < 0.4) {
+    // ── 4. 逻辑处理与动画派发 ──
+    if (nav.reached) {
       targetIdx.current = (targetIdx.current + 1) % PATROL_PTS.length;
-      stuckTimer.current = 0;
-    } else {
-      const walkSpeed = 0.5 * delta; // 降低步行速度，更加悠闲
-      
-      const inDangerZone = calculateSteering(
-        currentPos.current, 
-        target, 
-        _moveDir, 
-        walkSpeed,
-        groundMesh
-      );
-
-      // 卡死自愈（Stuck Recovery）: 在阻力区或涉水区长久未能靠近目标，强制跳过路点
-      if (inDangerZone) {
-        stuckTimer.current += delta;
-        if (stuckTimer.current > 4.0) {
-          targetIdx.current = (targetIdx.current + 1) % PATROL_PTS.length;
-          stuckTimer.current = 0;
-        }
-      } else {
-        stuckTimer.current = 0;
-      }
-
-      currentPos.current.addScaledVector(_moveDir, Math.min(walkSpeed, dist));
-
-      // ── 4. 强物理贴地约束（不使用Lerp平滑高度） ──
-      const ground = getGroundY(currentPos.current.x, currentPos.current.z, groundMesh);
-      if (!ground.hit) {
-        // 如果前面是虚空深渊，回头
-        targetIdx.current = (targetIdx.current + 1) % PATROL_PTS.length;
-      } else {
-        // 绝对贴地约束
-        currentPos.current.y = ground.y;
-      }
-
-      groupRef.current.position.copy(currentPos.current);
-      if (currentPosRef) currentPosRef.current.copy(currentPos.current);
-
-      // 平滑转向逻辑
-      const currentRot = groupRef.current.rotation.y;
-      const targetRot = Math.atan2(_moveDir.x, _moveDir.z);
-      // 处理 -PI 和 PI 的翻转跳跃问题
-      let diff = targetRot - currentRot;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      groupRef.current.rotation.y += diff * 0.1;
+    } else if (controller.current.stuckTimer > 4.0) {
+      // 卡死自愈（Stuck Recovery）: 强制跳过路点
+      targetIdx.current = (targetIdx.current + 1) % PATROL_PTS.length;
+      controller.current.stuckTimer = 0;
     }
+
+    // ANIMATION RESOLUTION based on physical displacement
+    const targetAnim = nav.actualSpeed > 0.1 ? 'walk' : 'idle';
+    if (targetAnim !== animState.current) {
+        animState.current = targetAnim;
+        playAnim(targetAnim);
+    }
+
+    groupRef.current.position.copy(controller.current.position);
+    if (currentPosRef) currentPosRef.current.copy(controller.current.position);
+
+    // 平滑转向逻辑
+    groupRef.current.rotation.y = controller.current.getRotation(
+        groupRef.current.rotation.y, 
+        dt
+    );
   });
 
   return (

@@ -3,8 +3,8 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 
 export const useTimeOfDay = () => {
-  // Time state: 0 to 24 hours, start at 17.5 (Golden Hour / Sunset)
-  const [timeOfDay, setTimeOfDay] = useState(17.5);
+  // Time state: 0 to 24 hours, start at 10.0 (Bright morning/Midday)
+  const [timeOfDay, setTimeOfDay] = useState(10.0);
   
   // 零分配平滑插值引擎：完全静止与长按加速
   // 默认完全静止 (0)，加速时每秒流逝 3 小时游戏时间

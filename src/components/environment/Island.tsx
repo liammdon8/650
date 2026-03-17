@@ -6,10 +6,10 @@ import * as THREE from 'three';
 const noise3D = createNoise3D();
 
 export const TERRAIN_MODIFIERS = [
-  { id: 'lake', x: 16, z: 10, radius: 14.0, type: 'depression', factor: 0.6 }, // 巨大的湖泊在右侧
-  { id: 'house_base', x: -4, z: 0, radius: 10, type: 'plateau', factor: 2.5 }, // 别墅平缓地基
-  { id: 'mountain_base', x: -16, z: -14, radius: 18, type: 'plateau', factor: 4.5 }, // 左后方巨大的雪山基座
-  { id: 'front_plains', x: 8, z: -4, radius: 12, type: 'plateau', factor: 1.5 }, // 门前平原
+  { id: 'lake', x: 16, z: 10, radius: 14.0, type: 'depression', factor: 0.6 }, // 完美恢复：原汁原味的巨大深邃陨石坑
+  { id: 'house_base', x: -4, z: 0, radius: 10, type: 'plateau', factor: 2.5 }, 
+  { id: 'mountain_base', x: -18, z: -14, radius: 24, type: 'plateau', factor: 6.5 }, // 配合底层基底膨胀，保留顶部平缓承托
+  { id: 'front_plains', x: 8, z: -4, radius: 12, type: 'plateau', factor: 1.5 }, 
 ];
 
 const SEASON_PALETTES = {
@@ -20,80 +20,97 @@ const SEASON_PALETTES = {
   winter: { grass: '#F4F7F9', rock: '#526A7A', dirt: '#8C9EAB', tint: '#DCE8F0' },
 };
 
+// --- Singleton / Flyweight Island Geometry Cache ---
+// 完全解耦重型地形计算与 React 生命周期，避免 StrictMode 造成的 WebGL Context 丢失和卸载/重新挂载引起的重计算卡顿
+let cachedIslandData: { geometry: THREE.BufferGeometry, vertexTypes: Uint8Array, randomOffsets: Float32Array } | null = null;
+
+function getIslandData() {
+  if (cachedIslandData) return cachedIslandData;
+
+  const baseGeo = new THREE.IcosahedronGeometry(28, 32);
+  const geo = baseGeo.toNonIndexed();
+  baseGeo.dispose(); // 核心内存泄漏修复：立即释放中间态缓冲
+  const posAttr = geo.attributes.position;
+  
+  const vTypes = new Uint8Array(posAttr.count);
+  const rOffsets = new Float32Array(posAttr.count);
+  const colors = new Float32Array(posAttr.count * 3);
+
+  for (let i = 0; i < posAttr.count; i++) {
+    let x = posAttr.getX(i);
+    let y = posAttr.getY(i);
+    let z = posAttr.getZ(i);
+
+    x *= 1.35;
+
+    // --- Staff Engineer 级修复：基底拓扑生长 (Topology Expansion) ---
+    // 在 Y 轴衰减（锥化）之前，基于雪山的极远坐标计算出“引力场”，
+    // 使岛屿基部的体积自动向着雪山方向生长、膨胀，从物理底层完美消除悬空（无需强加额外平台修饰器）
+    const distToMountain = Math.hypot(x - (-18), z - (-14));
+    if (distToMountain < 22) {
+      const influence = Math.pow(1 - distToMountain / 22, 2);
+      const r2d = Math.hypot(x, z) || 1;
+      x += (x / r2d) * influence * 12.0; // 极大地向外挤出物理体积，包裹山体
+      z += (z / r2d) * influence * 12.0;
+    }
+
+    if (y > 0) {
+      y *= 0.18; // 顶部压得更平缓
+    } else {
+      const depth = Math.abs(y);
+      if (depth < 3.5) {
+        const shrink = 1 - depth * 0.015;
+        x *= shrink; z *= shrink;
+      } else {
+        const normalizedDepth = (depth - 3.5) / 18.5;
+        const shrink = Math.cos(normalizedDepth * Math.PI * 0.5); 
+        x *= shrink; z *= shrink;
+        y *= 0.75;
+      }
+    }
+
+    const noiseVal = noise3D(x * 0.1, y * 0.1, z * 0.1) + noise3D(x * 0.3, y * 0.3, z * 0.3) * 0.3;
+    x += x * noiseVal * 0.05;
+    z += z * noiseVal * 0.05;
+    y += 28 * noiseVal * 0.05;
+
+    TERRAIN_MODIFIERS.forEach(mod => {
+      const dist = Math.hypot(x - mod.x, z - mod.z);
+      if (y > -2 && dist < mod.radius) {
+        if (mod.type === 'depression') {
+          y -= (mod.radius - dist) * mod.factor;
+        } else if (mod.type === 'plateau') {
+          const t = Math.max(0, 1 - dist / mod.radius);
+          y = Math.max(y, mod.factor * t * t * (3 - 2 * t));
+        }
+      }
+    });
+
+    posAttr.setXYZ(i, x, y, z);
+    rOffsets[i] = Math.random() * 0.1;
+
+    if (y > -0.2) vTypes[i] = 2; // 草地
+    else if (y > -3.5 && noiseVal > 0.2) vTypes[i] = 1; // 岩石
+    else vTypes[i] = 0; // 泥土
+  }
+
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+
+  cachedIslandData = { geometry: geo, vertexTypes: vTypes, randomOffsets: rOffsets };
+  return cachedIslandData;
+}
+
 export const Island = forwardRef<THREE.Mesh, { season: string }>(({ season }, ref) => {
   const materialRef = useRef<THREE.MeshStandardMaterial>(null);
   const targetColorsRef = useRef<Float32Array | null>(null);
   const targetTintRef = useRef<THREE.Color>(new THREE.Color(SEASON_PALETTES.summer.tint));
   const isInitialized = useRef(false);
 
-  const { geometry, vertexTypes, randomOffsets } = useMemo(() => {
-    // 增加细分数至 32，使庞大地形更加细腻
-    const baseGeo = new THREE.IcosahedronGeometry(28, 32);
-    const geo = baseGeo.toNonIndexed();
-    const posAttr = geo.attributes.position;
-    
-    const vTypes = new Uint8Array(posAttr.count);
-    const rOffsets = new Float32Array(posAttr.count);
-    const colors = new Float32Array(posAttr.count * 3);
-
-    for (let i = 0; i < posAttr.count; i++) {
-      let x = posAttr.getX(i);
-      let y = posAttr.getY(i);
-      let z = posAttr.getZ(i);
-
-      x *= 1.35;
-
-      if (y > 0) {
-        y *= 0.18; // 顶部压得更平缓
-      } else {
-        const depth = Math.abs(y);
-        if (depth < 3.5) {
-          const shrink = 1 - depth * 0.015;
-          x *= shrink; z *= shrink;
-        } else {
-          const normalizedDepth = (depth - 3.5) / 18.5;
-          const shrink = Math.cos(normalizedDepth * Math.PI * 0.5); 
-          x *= shrink; z *= shrink;
-          y *= 0.75;
-        }
-      }
-
-      const noiseVal = noise3D(x * 0.1, y * 0.1, z * 0.1) + noise3D(x * 0.3, y * 0.3, z * 0.3) * 0.3;
-      x += x * noiseVal * 0.05;
-      z += z * noiseVal * 0.05;
-      y += 28 * noiseVal * 0.05;
-
-      TERRAIN_MODIFIERS.forEach(mod => {
-        const dist = Math.hypot(x - mod.x, z - mod.z);
-        if (y > -2 && dist < mod.radius) {
-          if (mod.type === 'depression') {
-            y -= (mod.radius - dist) * mod.factor;
-          } else if (mod.type === 'plateau') {
-            const t = Math.max(0, 1 - dist / mod.radius);
-            y = Math.max(y, mod.factor * t * t * (3 - 2 * t));
-          }
-        }
-      });
-
-      posAttr.setXYZ(i, x, y, z);
-      rOffsets[i] = Math.random() * 0.1;
-
-      if (y > -0.2) vTypes[i] = 2; // 草地
-      else if (y > -3.5 && noiseVal > 0.2) vTypes[i] = 1; // 岩石
-      else vTypes[i] = 0; // 泥土
-    }
-
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.computeVertexNormals();
-    geo.computeBoundingBox();
-    geo.computeBoundingSphere();
-
-    return { geometry: geo, vertexTypes: vTypes, randomOffsets: rOffsets };
-  }, []);
-
-  useEffect(() => {
-    return () => { geometry.dispose(); };
-  }, [geometry]);
+  // 一次性获取全局缓存的单例数据，绝对不要在 useEffect 清理函数中 dispose 它
+  const { geometry, vertexTypes, randomOffsets } = getIslandData();
 
   // Target Color Calculation (Runs only on season change, highly efficient)
   useEffect(() => {
@@ -131,8 +148,13 @@ export const Island = forwardRef<THREE.Mesh, { season: string }>(({ season }, re
     if (!isInitialized.current) {
       const colorAttr = geometry.attributes.color;
       const currentColors = colorAttr.array as Float32Array;
-      currentColors.set(targetColors);
-      colorAttr.needsUpdate = true;
+      
+      // 若是 HMR 或二次挂载，且 currentColors 已经有值（非全 0），则不强制覆盖，以便平滑继承旧状态
+      // 检查第一个点的颜色是否被写入过 (防止全0造成的黑屏闪烁)
+      if (currentColors[0] === 0 && currentColors[1] === 0 && currentColors[2] === 0) {
+        currentColors.set(targetColors);
+        colorAttr.needsUpdate = true;
+      }
       
       if (materialRef.current) {
         materialRef.current.color.copy(targetTintRef.current);

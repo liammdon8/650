@@ -16,16 +16,20 @@ export default function App() {
   // 存储时间流速控制
   const timeControlRef = useRef<{ setFastForward: (val: boolean) => void } | null>(null);
 
-  // 用 React 合成事件处理双击/双指点击（替代原来污染全局 window 的方式）
-  const lastPointerDownTime = useRef(0);
-  const handlePointerDown = () => {
+  // 采用业界标准的双击检测：直接使用原生 onDoubleClick，它天生能过滤掉拖拽（Pan/Rotate）操作。
+  // 对于触摸设备，我们通过记录 onClick 的时间戳来实现“无拖拽”的安全双击判定。
+  const lastClickTime = useRef(0);
+  const handleSafeDoubleClick = () => {
+    triggerSeasonChange.current?.();
+  };
+
+  const handleMobileDoubleTap = () => {
     const now = Date.now();
-    // 两次点击间隔小于 400ms 则判定为双击
-    if (now - lastPointerDownTime.current < 400) {
-      triggerSeasonChange.current?.();
-      lastPointerDownTime.current = 0; // 重置
+    if (now - lastClickTime.current < 400) {
+      handleSafeDoubleClick();
+      lastClickTime.current = 0;
     } else {
-      lastPointerDownTime.current = now;
+      lastClickTime.current = now;
     }
   };
 
@@ -33,11 +37,12 @@ export default function App() {
     <div 
       id="app-bg" 
       className="w-full h-screen select-none transition-colors duration-1000"
-      onPointerDown={handlePointerDown}
+      onDoubleClick={handleSafeDoubleClick}
+      onClick={handleMobileDoubleTap} // onClick 只在没有发生拖拽时触发，完美避免了 OrbitControls 旋转时的误触
     >
       <Canvas
         shadows
-        camera={{ position: [24, 36, 100], fov: 45 }}
+        camera={{ position: [38, 48, 120], fov: 45 }}
         gl={{ alpha: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.1 }}
       >
         <Suspense fallback={null}>

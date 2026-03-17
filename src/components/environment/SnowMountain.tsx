@@ -5,6 +5,7 @@ import * as THREE from 'three';
 const noise3D = createNoise3D();
 
 function makeMountainGeo(radius: number, detail: number, heightScale: number, noiseStrength: number, season: string) {
+  // 保持极低的细分数（detail=3或4），以展现极致的尖锐多面美学
   const base = new THREE.IcosahedronGeometry(radius, detail);
   const geo = base.toNonIndexed();
   const pos = geo.attributes.position;
@@ -14,41 +15,42 @@ function makeMountainGeo(radius: number, detail: number, heightScale: number, no
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
     
-    // 形态：更宽厚的底部，柔和拉伸顶部
-    if (y > 0) y *= heightScale;
-    else {
-      // 底部散开，使其更好地融入地形
-      x *= 1.2;
-      z *= 1.2;
-      y *= 0.15;
+    // 形态：彻底抛弃“平滑过渡”，采用绝对暴力的纵向拉伸，创造险峻孤峰
+    if (y > 0) {
+      y *= heightScale * 1.5; 
+    } else {
+      // 底部散开，向外极度膨胀形成宽广的底座
+      x *= 1.8;
+      z *= 1.8;
+      y *= 0.1;
     }
 
-    // Noise扰动，水平扰动减小，纵向起伏稍大
-    const n = noise3D(x * 0.12, y * 0.1, z * 0.12) + noise3D(x * 0.3, y * 0.2, z * 0.3) * 0.4;
-    x += x * n * (noiseStrength * 0.1); 
-    y += Math.abs(y * n * (noiseStrength * 1.2)); // 保证山体始终向上生长
-    z += z * n * (noiseStrength * 0.1);
+    // Noise扰动：克制高频噪波，恢复巨大的多边形切面光影
+    const n = noise3D(x * 0.15, y * 0.15, z * 0.15) * 0.8 + noise3D(x * 0.4, y * 0.4, z * 0.4) * 0.3;
+    
+    x += x * n * noiseStrength; 
+    // 纵向撕裂感拉回，避免过度碎裂的“玻璃渣”感
+    if (y > 0) {
+      y += y * n * (noiseStrength * 1.2);
+    }
+    z += z * n * noiseStrength;
     
     pos.setXYZ(i, x, y, z);
 
-    // 顶点着色 - 自然过渡：雪顶 -> 冰岩 -> 底部灰岩 (与岛屿主体的 #2B2D42 融合)
-    // 所有季节都保持雪顶，冬季雪线更低
-    const snowLine = season === 'winter' ? 1.5 : 4.0;
-    const peakLine = season === 'winter' ? 3.0 : 6.0;
+    // 颜色渲染逻辑：恢复大面积极简白雪风格
+    const snowLine = season === 'winter' ? -1.0 : 2.5; // 雪线大幅下调，让白雪覆盖更广
+    const peakLine = season === 'winter' ? 0.0 : 4.0;
 
     if (y > peakLine) {
       color.set('#F9FAFB'); // 纯白雪顶
     } else if (y > snowLine) {
-      // 雪线到山峰的插值过渡 (浅灰到纯白)
       const t = (y - snowLine) / (peakLine - snowLine);
       color.lerpColors(new THREE.Color('#9CA3AF'), new THREE.Color('#F9FAFB'), t);
-    } else if (y > 0.5) {
-      // 底部基座到雪线的插值 (深灰到浅灰)
-      const t = (y - 0.5) / (snowLine - 0.5);
-      color.lerpColors(new THREE.Color('#374151'), new THREE.Color('#9CA3AF'), t);
+    } else if (y > -2.0) {
+      const t = (y - -2.0) / (snowLine - -2.0);
+      color.lerpColors(new THREE.Color('#2B2D42'), new THREE.Color('#9CA3AF'), t);
     } else {
-      // 根部直接融入岛屿岩石色
-      color.set('#2B2D42'); 
+      color.set('#2B2D42'); // 根部深色岩层
     }
 
     colors.push(color.r, color.g, color.b);
@@ -59,51 +61,35 @@ function makeMountainGeo(radius: number, detail: number, heightScale: number, no
 }
 
 export const SnowMountain = ({ position = [-16, 0, -14] as [number, number, number], season }: { position?: [number, number, number]; season: string }) => {
-  // 极致放大山峰，形成宏伟的背景墙
+  // 恢复硬朗美学：极低细节度 (detail=3)，极高拉伸比
   const geos = useMemo(() => ({
-    main:  makeMountainGeo(12.0, 6, 2.5,  0.45, season),   // 主峰横向大幅拓宽，高度拉伸
-    sec:   makeMountainGeo(8.5, 5, 2.0,  0.40, season),    // 次峰
-    spur:  makeMountainGeo(6.0, 4, 1.8,  0.35, season),    // 岩角过渡
-    trans1: makeMountainGeo(7.0, 4, 1.2, 0.40, season),
-    trans2: makeMountainGeo(6.5, 4, 1.0, 0.45, season),
-    trans3: makeMountainGeo(8.0, 4, 0.8, 0.35, season),
+    main:   makeMountainGeo(10.0, 3, 2.8, 0.6, season),   // 主峰：如刺天长剑
+    sec1:   makeMountainGeo(7.5,  3, 2.2, 0.5, season),   // 左侧次峰
+    sec2:   makeMountainGeo(6.0,  3, 2.0, 0.6, season),   // 右前次峰
+    base1:  makeMountainGeo(8.0,  3, 0.6, 0.7, season),   // 宽阔的垫脚石
+    base2:  makeMountainGeo(9.0,  3, 0.4, 0.8, season),   // 后方包裹石
   }), [season]);
-
-  const footRocks = [
-    [8, 0.2, 10, 1.5, 0.5], [-10, 0.2, 8, 1.2, 1.4],
-    [12, 0.2, -4, 1.8, 2.1], [-8, 0.2, -8, 1.1, 0.8],
-    [3, 0.2, 12, 1.4, 1.9], [-12, 0.2, 0, 1.6, 3.0],
-  ] as [number, number, number, number, number][];
 
   return (
     <group position={position}>
-      {/* 核心巨脉 */}
-      <mesh castShadow receiveShadow geometry={geos.main}>
-        <meshStandardMaterial vertexColors flatShading roughness={0.85} metalness={0.1} />
-      </mesh>
-      <mesh castShadow receiveShadow geometry={geos.sec} position={[10, 0, 6]}>
-        <meshStandardMaterial vertexColors flatShading roughness={0.85} metalness={0.1} />
-      </mesh>
-      <mesh castShadow receiveShadow geometry={geos.spur} position={[-8, 0, -5]}>
+      {/* 核心巨脉 - 互相交错堆叠，形成多面刺状结构 */}
+      <mesh castShadow receiveShadow geometry={geos.main} position={[0, 0, 0]}>
         <meshStandardMaterial vertexColors flatShading roughness={0.85} metalness={0.1} />
       </mesh>
       
-      {/* 根基巨石 */}
-      {footRocks.map(([x, y, z, s, ry], i) => (
-        <mesh key={i} castShadow receiveShadow position={[x, y, z]} rotation={[0, ry, 0]}>
-          <icosahedronGeometry args={[s, 1]} />
-          <meshStandardMaterial color="#222527" flatShading roughness={0.9} />
-        </mesh>
-      ))}
+      <mesh castShadow receiveShadow geometry={geos.sec1} position={[-4, 0, 4]}>
+        <meshStandardMaterial vertexColors flatShading roughness={0.85} metalness={0.1} />
+      </mesh>
+
+      <mesh castShadow receiveShadow geometry={geos.sec2} position={[5, 0, 2]}>
+        <meshStandardMaterial vertexColors flatShading roughness={0.85} metalness={0.1} />
+      </mesh>
       
-      {/* 过渡丘脊 */}
-      <mesh castShadow receiveShadow geometry={geos.trans1} position={[-10, -0.5, 8]}>
+      <mesh castShadow receiveShadow geometry={geos.base1} position={[6, -1, 5]}>
         <meshStandardMaterial vertexColors flatShading roughness={0.9} />
       </mesh>
-      <mesh castShadow receiveShadow geometry={geos.trans2} position={[12, -0.5, -3]}>
-        <meshStandardMaterial vertexColors flatShading roughness={0.9} />
-      </mesh>
-      <mesh castShadow receiveShadow geometry={geos.trans3} position={[2, -0.5, 10]}>
+
+      <mesh castShadow receiveShadow geometry={geos.base2} position={[-7, -1, -5]}>
         <meshStandardMaterial vertexColors flatShading roughness={0.9} />
       </mesh>
     </group>
